@@ -15,7 +15,7 @@ use Lucasp\Loom\Query\ImpactNote;
  * Blast radius of removing or renaming a class. Which fields are populated
  * depends on `kind`: events carry dispatchers/handlers/downstream, mailables
  * and notifications carry their send sites as dispatchers, listeners and jobs
- * carry handles/wouldOrphanEvents/dispatches.
+ * carry handles/wouldOrphanEvents/dispatches, and jobs also downstream.
  *
  * @internal
  */
@@ -65,11 +65,19 @@ final readonly class ImpactReport
                 'dispatchers' => $this->sites(),
                 'notes' => $notes,
             ],
-            // Handlers: what they handle and what they dispatch
-            ImpactEntity::LISTENER, ImpactEntity::JOB => [
+            // Listeners: what they handle and what they dispatch
+            ImpactEntity::LISTENER => [
                 'handles' => $this->handles,
                 'would_orphan_events' => $this->wouldOrphanEvents,
                 'dispatches' => Arr::map($this->dispatches, static fn (DispatchRef $d): array => $d->toArray()),
+                'notes' => $notes,
+            ],
+            // Jobs: the listener shape plus the chain their dispatches set off
+            ImpactEntity::JOB => [
+                'handles' => $this->handles,
+                'would_orphan_events' => $this->wouldOrphanEvents,
+                'dispatches' => Arr::map($this->dispatches, static fn (DispatchRef $d): array => $d->toArray()),
+                'downstream' => $this->downstream?->toArray(),
                 'notes' => $notes,
             ],
         };

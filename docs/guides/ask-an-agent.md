@@ -37,21 +37,14 @@ Ask "What happens when an order is placed?". The agent calls `events-following` 
                     "kind": "event",
                     "confidence": "high",
                     "file": "app/Listeners/SendReceipt.php",
-                    "line": 15
+                    "line": 13
                 },
                 {
                     "target": "App\\Jobs\\SendMail",
                     "kind": "job",
                     "confidence": "high",
                     "file": "app/Listeners/SendReceipt.php",
-                    "line": 16
-                },
-                {
-                    "target": "App\\Mail\\OrderReceipt",
-                    "kind": "mailable",
-                    "confidence": "high",
-                    "file": "app/Listeners/SendReceipt.php",
-                    "line": 17
+                    "line": 14
                 }
             ]
         },
@@ -82,10 +75,27 @@ Ask "What happens when an order is placed?". The agent calls `events-following` 
             "dispatches": []
         }
     ],
+    "job_hops": [
+        {
+            "job": "App\\Jobs\\SendMail",
+            "dispatches": [
+                {
+                    "target": "App\\Mail\\OrderReceipt",
+                    "kind": "mailable",
+                    "confidence": "high",
+                    "file": "app/Jobs/SendMail.php",
+                    "line": 15
+                }
+            ]
+        }
+    ],
     "events_reached": [
         "App\\Events\\OrderPlaced",
         "App\\Events\\ReceiptSent",
         "App\\Events\\ReceiptLogged"
+    ],
+    "jobs_reached": [
+        "App\\Jobs\\SendMail"
     ],
     "mailables_reached": [
         "App\\Mail\\OrderReceipt"
@@ -133,7 +143,7 @@ A dispatch like `event($this->followUp)` names no class, so it is never a `targe
     "unresolved_dispatches": [
         {
             "file": "app/Jobs/SendMail.php",
-            "line": 13,
+            "line": 16,
             "expression": "event($this->followUp)",
             "reason": "stored_target"
         }

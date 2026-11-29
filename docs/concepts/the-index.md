@@ -118,7 +118,7 @@ The listener:
 {
     "fqcn": "App\\Listeners\\SendReceipt",
     "file": "app/Listeners/SendReceipt.php",
-    "line": 11,
+    "line": 9,
     "handles": [
         {
             "event": "App\\Events\\OrderPlaced",
@@ -133,21 +133,14 @@ The listener:
             "kind": "event",
             "confidence": "high",
             "file": "app/Listeners/SendReceipt.php",
-            "line": 15
+            "line": 13
         },
         {
             "target": "App\\Jobs\\SendMail",
             "kind": "job",
             "confidence": "high",
             "file": "app/Listeners/SendReceipt.php",
-            "line": 16
-        },
-        {
-            "target": "App\\Mail\\OrderReceipt",
-            "kind": "mailable",
-            "confidence": "high",
-            "file": "app/Listeners/SendReceipt.php",
-            "line": 17
+            "line": 14
         }
     ]
 }
@@ -163,12 +156,12 @@ The job:
 {
     "fqcn": "App\\Jobs\\SendMail",
     "file": "app/Jobs/SendMail.php",
-    "line": 7,
+    "line": 9,
     "queued": true,
     "dispatched_from": [
         {
             "file": "app/Listeners/SendReceipt.php",
-            "line": 16,
+            "line": 14,
             "method": "App\\Listeners\\SendReceipt::handle"
         }
     ]

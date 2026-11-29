@@ -57,8 +57,8 @@ final class IndexQuery
 
     /**
      * Dispatches from `Class::method`, `Class@method` or a bare `Class`, then the
-     * chain of each dispatched event. Mailables and notifications are leaves,
-     * reported through {@see MethodChain::reached()}.
+     * chain of each dispatched event or job. Mailables and notifications are
+     * leaves, reported through {@see MethodChain::reached()}.
      */
     public function eventsFromMethod(string $methodFqcn, int $depth = ChainDepth::DEFAULT): MethodChain
     {
@@ -68,8 +68,8 @@ final class IndexQuery
 
         $chains = [];
         foreach ($dispatches as $dispatch) {
-            if ($dispatch->kind === DispatchKinds::EVENT) {
-                $chains[] = $walker->chain($dispatch->target, $depth);
+            if (ChainWalker::isHop($dispatch->kind)) {
+                $chains[] = $walker->chain($dispatch->target, $depth, $dispatch->kind);
             }
         }
 
@@ -184,16 +184,20 @@ final class IndexQuery
         $matched = $listener ?? $job;
         $dispatches = array_values(Arr::map($matched->dispatches, DispatchRef::fromDispatch(...)));
 
+        // A job is a chain hop, so its downstream is walked; a listener's is listed only
+        $downstream = $listener === null ? (new ChainWalker($index))->chain($fqcn, ChainDepth::DEFAULT, DispatchKinds::JOB) : null;
+
         return new ImpactReport(
             $fqcn,
             $kind,
             $listener !== null ? ImpactEntity::LISTENER : ImpactEntity::JOB,
+            downstream: $downstream,
             handles: $handles,
             wouldOrphanEvents: $orphaned,
             dispatches: $dispatches,
             notes: [
                 $orphaned !== [] ? ImpactNote::WOULD_ORPHAN_EVENTS : ImpactNote::NO_ORPHANS,
-                ImpactNote::DOWNSTREAM_NOT_EXPANDED,
+                $downstream === null ? ImpactNote::DOWNSTREAM_NOT_EXPANDED : ImpactNote::DYNAMIC_DISPATCH_BLIND_SPOT,
             ],
         );
     }

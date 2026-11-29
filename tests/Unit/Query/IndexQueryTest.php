@@ -67,8 +67,9 @@ it('follows an event through handlers and their dispatched events', function () 
 
     expect($chain->root)->toBe($e('OrderPlaced'))
         ->and($chain->depth)->toBe(3)
-        ->and($chain->eventsReached)->toBe([$e('OrderPlaced'), $e('ReceiptSent'), $e('Ping')])
-        ->and($chain->truncated)->toBeTrue()
+        ->and($chain->eventsReached)->toBe([$e('OrderPlaced'), $e('ReceiptSent'), $e('Ping'), $e('Pong')])
+        ->and($chain->jobsReached)->toBe(['App\\Jobs\\SendMail'])
+        ->and($chain->truncated)->toBeFalse()
         ->and($chain->edges[0]->handler)->toBe('App\\Listeners\\SendReceipt::handle')
         ->and($chain->edges[0]->handlerKind)->toBe(HandlerKind::LISTENER)
         ->and($chain->edges[0]->level)->toBe(0)
@@ -106,7 +107,7 @@ it('detects a cycle instead of looping and does not flag it truncated', function
         ->and($chain->edges)->toHaveCount(2)
         ->and($chain->cycles)->toHaveCount(1)
         ->and($chain->cycles[0]->fromHandler)->toBe('App\\Listeners\\PongListener::handle')
-        ->and($chain->cycles[0]->backToEvent)->toBe($e('Ping'))
+        ->and($chain->cycles[0]->backTo)->toBe($e('Ping'))
         ->and($chain->truncated)->toBeFalse();
 });
 
@@ -144,7 +145,7 @@ it('returns an empty chain for unknown or unhandled events', function () use ($e
 it('always emits cycles and truncated in the array shape', function () use ($e) {
     $chain = queryFor()->eventChain($e('Ping'));
 
-    expect(array_keys($chain->toArray()))->toBe(['root', 'depth', 'edges', 'events_reached', 'mailables_reached', 'notifications_reached', 'cycles', 'truncated']);
+    expect(array_keys($chain->toArray()))->toBe(['root', 'depth', 'edges', 'job_hops', 'events_reached', 'jobs_reached', 'mailables_reached', 'notifications_reached', 'cycles', 'truncated']);
 });
 
 it('reports diamonds as revisits, not cycles; ignores handlerless frontier for truncation', function () {
@@ -167,7 +168,81 @@ it('reports diamonds as revisits, not cycles; ignores handlerless frontier for t
 
     $ping = queryFor()->eventChain('App\\Events\\Ping', 6);
     expect($ping->cycles)->toHaveCount(1)
-        ->and($ping->cycles[0]->backToEvent)->toBe('App\\Events\\Ping');
+        ->and($ping->cycles[0]->backTo)->toBe('App\\Events\\Ping');
+});
+
+it('follows a dispatched job through what the job dispatches', function () use ($e) {
+    $q = queryFor();
+    $chain = $q->eventChain($e('OrderPlaced'), 2);
+    $hop = $chain->jobHops[0];
+
+    expect($chain->jobHops)->toHaveCount(1)
+        ->and($hop->job)->toBe('App\\Jobs\\SendMail')
+        ->and($hop->handler)->toBe('App\\Jobs\\SendMail::handle')
+        ->and($hop->level)->toBe(1)
+        ->and($hop->file)->toBe('app/Jobs/SendMail.php')
+        ->and(array_map(static fn ($d) => $d->target, $hop->dispatches))->toBe([$e('Pong'), 'App\\Mail\\Receipt'])
+        ->and($chain->jobsReached)->toBe(['App\\Jobs\\SendMail'])
+        ->and($chain->toArray()['jobs_reached'])->toBe(['App\\Jobs\\SendMail'])
+        ->and($q->eventChain($e('OrderPlaced'), 1)->jobHops)->toBe([])
+        ->and($q->eventChain($e('OrderPlaced'), 1)->jobsReached)->toBe([]);
+});
+
+it('reports what a job reaches as reached by the chain', function () {
+    $store = queryFor()->eventsFromMethod('App\\Http\\Controllers\\OrderController::store', 1);
+
+    // Only the job sends Receipt within one hop of the controller.
+    expect($store->chains[0]->reached(DispatchKinds::MAILABLE))->toBe([])
+        ->and($store->chains[1]->reached(DispatchKinds::MAILABLE))->toBe(['App\\Mail\\Receipt'])
+        ->and($store->toArray()['mailables_reached'])->toBe(['App\\Mail\\Receipt']);
+});
+
+it('guards cycles through jobs like cycles through events', function () {
+    $d = static fn (string $target, string $kind): array => ['target' => $target, 'kind' => $kind, 'confidence' => 'high', 'file' => 'x.php', 'line' => 2];
+    $job = static fn (string $n, array $dispatches): array => [
+        'fqcn' => "J\\$n", 'file' => "$n.php", 'line' => 1, 'queued' => true, 'queue_config' => null, 'dispatched_from' => [], 'dispatches' => $dispatches,
+    ];
+
+    $q = queryFor([
+        'events' => [['id' => 'E\\Retry', 'fqcn' => 'E\\Retry', 'kind' => 'class', 'file' => 'Retry.php', 'line' => 1, 'handled_by' => [['listener' => 'L\\Requeue', 'method' => 'handle']], 'dispatched_from' => []]],
+        'listeners' => [[
+            'fqcn' => 'L\\Requeue', 'file' => 'Requeue.php', 'line' => 1, 'registration' => 'auto_discovered', 'queued' => false,
+            'handles' => [['event' => 'E\\Retry', 'method' => 'handle']], 'dispatches' => [$d('J\\Sync', 'job')],
+        ]],
+        'closure_listeners' => [],
+        'jobs' => [$job('Sync', [$d('E\\Retry', 'event')]), $job('Poll', [$d('J\\Poll', 'job')])],
+    ]);
+
+    $retry = $q->eventChain('E\\Retry', 6);
+    expect($retry->eventsReached)->toBe(['E\\Retry'])
+        ->and($retry->jobsReached)->toBe(['J\\Sync'])
+        ->and($retry->cycles)->toHaveCount(1)
+        ->and($retry->cycles[0]->fromHandler)->toBe('J\\Sync::handle')
+        ->and($retry->cycles[0]->backTo)->toBe('E\\Retry')
+        ->and($retry->truncated)->toBeFalse();
+
+    $poll = $q->eventsFromMethod('J\\Poll', 6)->chains[0];
+    expect($poll->jobHops)->toHaveCount(1)
+        ->and($poll->cycles[0]->backTo)->toBe('J\\Poll')
+        ->and($poll->truncated)->toBeFalse();
+});
+
+it('flags a chain truncated only when a job past the depth bound still dispatches', function () {
+    $q = static fn (array $jobDispatches): IndexQuery => queryFor([
+        'events' => [['id' => 'E\\A', 'fqcn' => 'E\\A', 'kind' => 'class', 'file' => 'A.php', 'line' => 1, 'handled_by' => [['listener' => 'L\\A', 'method' => 'handle']], 'dispatched_from' => []]],
+        'listeners' => [[
+            'fqcn' => 'L\\A', 'file' => 'LA.php', 'line' => 1, 'registration' => 'auto_discovered', 'queued' => false,
+            'handles' => [['event' => 'E\\A', 'method' => 'handle']],
+            'dispatches' => [['target' => 'J\\A', 'kind' => 'job', 'confidence' => 'high', 'file' => 'LA.php', 'line' => 2]],
+        ]],
+        'closure_listeners' => [],
+        'jobs' => [['fqcn' => 'J\\A', 'file' => 'JA.php', 'line' => 1, 'queued' => true, 'queue_config' => null, 'dispatched_from' => [], 'dispatches' => $jobDispatches]],
+    ]);
+    $mail = ['target' => 'App\\Mail\\Receipt', 'kind' => 'mailable', 'confidence' => 'high', 'file' => 'JA.php', 'line' => 3];
+
+    expect($q([$mail])->eventChain('E\\A', 1)->truncated)->toBeTrue()
+        ->and($q([])->eventChain('E\\A', 1)->truncated)->toBeFalse()
+        ->and($q([$mail])->eventChain('E\\A', 2)->truncated)->toBeFalse();
 });
 
 // eventsFromMethod / dispatchesFrom -------------------------------------------
@@ -190,13 +265,17 @@ it('dedupes dispatches on target and location', function () {
         ->toBe(['App\\Events\\OrderPlaced', 'App\\Jobs\\SendMail']);
 });
 
-it('chains only the event dispatches of a method', function () use ($e) {
+it('chains the event and job dispatches of a method', function () use ($e) {
     $result = queryFor()->eventsFromMethod('App\\Http\\Controllers\\OrderController::store', 2);
 
     expect($result->dispatches)->toHaveCount(2)
-        ->and($result->chains)->toHaveCount(1)
+        ->and($result->chains)->toHaveCount(2)
         ->and($result->chains[0]->root)->toBe($e('OrderPlaced'))
-        ->and($result->chains[0]->depth)->toBe(2);
+        ->and($result->chains[0]->depth)->toBe(2)
+        ->and($result->chains[1]->root)->toBe('App\\Jobs\\SendMail')
+        ->and($result->chains[1]->rootKind)->toBe(DispatchKinds::JOB)
+        ->and($result->chains[1]->eventsReached)->toBe([$e('Pong')])
+        ->and($result->chains[1]->jobsReached)->toBe(['App\\Jobs\\SendMail']);
 });
 
 it('reports mailables and notifications a method reaches directly or down its chains', function () {
@@ -303,7 +382,14 @@ it('reports impact for a job and for an unknown class', function () {
     $job = $q->impactOfChange('App\\Jobs\\SendMail');
     expect($job->kind)->toBe(ImpactEntity::JOB)
         ->and($job->handles)->toBe([])
-        ->and($job->dispatches)->toHaveCount(2);
+        ->and($job->dispatches)->toHaveCount(2)
+        ->and($job->downstream?->root)->toBe('App\\Jobs\\SendMail')
+        ->and($job->downstream?->rootKind)->toBe(DispatchKinds::JOB)
+        ->and($job->downstream?->depth)->toBe(ChainDepth::DEFAULT)
+        ->and($job->downstream?->eventsReached)->toBe(['App\\Events\\Pong', 'App\\Events\\Ping'])
+        ->and($job->downstream?->reached(DispatchKinds::MAILABLE))->toBe(['App\\Mail\\Receipt'])
+        ->and($job->notes)->toBe([ImpactNote::NO_ORPHANS, ImpactNote::DYNAMIC_DISPATCH_BLIND_SPOT])
+        ->and($q->impactOfChange('App\\Listeners\\SendReceipt')->downstream)->toBeNull();
 
     $unknown = $q->impactOfChange('App\\Nope');
     expect($unknown->kind)->toBe(ImpactEntity::UNKNOWN)
@@ -593,7 +679,8 @@ it('pins the wire keys of every query result', function () use ($e) {
         ->and(array_keys($q->orphans()->toArray()['idle_listeners'][0]))->toBe(['fqcn', 'file', 'line']);
 
     $cycle = $q->eventChain($e('Ping'), 6)->toArray()['cycles'][0];
-    expect(array_keys($cycle))->toBe(['from_handler', 'back_to_event']);
+    expect(array_keys($cycle))->toBe(['from_handler', 'back_to'])
+        ->and(array_keys($q->eventChain($e('OrderPlaced'))->toArray()['job_hops'][0]))->toBe(['job', 'dispatches']);
 });
 
 it('pins the impact report keys for events, listeners, mailables and unknown classes', function () use ($e) {
@@ -607,12 +694,14 @@ it('pins the impact report keys for events, listeners, mailables and unknown cla
         ->and($event['handlers'][1]['handler_kind'])->toBe('closure')
         ->and(array_keys($q->impactOfChange('App\\Listeners\\PingListener')->toArray()))
         ->toBe(['fqcn', 'change', 'kind', 'handles', 'would_orphan_events', 'dispatches', 'notes'])
+        ->and(array_keys($q->impactOfChange('App\\Jobs\\SendMail')->toArray()))
+        ->toBe(['fqcn', 'change', 'kind', 'handles', 'would_orphan_events', 'dispatches', 'downstream', 'notes'])
         ->and(array_keys($q->impactOfChange('App\\Nope')->toArray()))
         ->toBe(['fqcn', 'change', 'kind', 'dispatchers', 'handlers', 'downstream', 'notes'])
         ->and(array_keys($q->impactOfChange('App\\Mail\\Receipt')->toArray()))
         ->toBe(['fqcn', 'change', 'kind', 'dispatchers', 'notes'])
         ->and(array_keys($event['downstream']))
-        ->toBe(['root', 'depth', 'edges', 'events_reached', 'mailables_reached', 'notifications_reached', 'cycles', 'truncated']);
+        ->toBe(['root', 'depth', 'edges', 'job_hops', 'events_reached', 'jobs_reached', 'mailables_reached', 'notifications_reached', 'cycles', 'truncated']);
 });
 
 it('always emits the route note key, null when a chain resolved', function () {

@@ -43,8 +43,8 @@ The responses below come from a small order app: `POST /orders` fires `OrderPlac
 `events-following`, `events-from-method`, `route-to-events` and `impact-of-change` embed the same chain, with:
 
 - `truncated`: `true` when `depth` cut a chain short.
-- `cycles`: events revisited on a path; each event is expanded once.
-- `events_reached`: the events whose handlers were expanded.
+- `cycles`: revisits on a path; each event or job is expanded once.
+- `events_reached`, `jobs_reached`: the events and jobs expanded.
 - `mailables_reached`, `notifications_reached`: leaves sent along the way.
 
 <!-- generated:mcp:lookups -->
@@ -72,7 +72,7 @@ Called with `section` = `jobs`, it returns:
     {
       "fqcn": "App\\Jobs\\SendMail",
       "file": "app/Jobs/SendMail.php",
-      "line": 7,
+      "line": 9,
       "queued": true,
       "queue_config": {
         "connection": null,
@@ -86,11 +86,19 @@ Called with `section` = `jobs`, it returns:
       "dispatched_from": [
         {
           "file": "app/Listeners/SendReceipt.php",
-          "line": 16,
+          "line": 14,
           "method": "App\\Listeners\\SendReceipt::handle"
         }
       ],
-      "dispatches": []
+      "dispatches": [
+        {
+          "target": "App\\Mail\\OrderReceipt",
+          "kind": "mailable",
+          "confidence": "high",
+          "file": "app/Jobs/SendMail.php",
+          "line": 15
+        }
+      ]
     }
   ]
 }
@@ -123,7 +131,7 @@ Called with `kind` = `listener`, `fqcn` = `App\Listeners\SendReceipt`, it return
   "entity": {
     "fqcn": "App\\Listeners\\SendReceipt",
     "file": "app/Listeners/SendReceipt.php",
-    "line": 11,
+    "line": 9,
     "handles": [
       {
         "event": "App\\Events\\OrderPlaced",
@@ -139,21 +147,14 @@ Called with `kind` = `listener`, `fqcn` = `App\Listeners\SendReceipt`, it return
         "kind": "event",
         "confidence": "high",
         "file": "app/Listeners/SendReceipt.php",
-        "line": 15
+        "line": 13
       },
       {
         "target": "App\\Jobs\\SendMail",
         "kind": "job",
         "confidence": "high",
         "file": "app/Listeners/SendReceipt.php",
-        "line": 16
-      },
-      {
-        "target": "App\\Mail\\OrderReceipt",
-        "kind": "mailable",
-        "confidence": "high",
-        "file": "app/Listeners/SendReceipt.php",
-        "line": 17
+        "line": 14
       }
     ]
   }
@@ -293,7 +294,7 @@ Follow dispatches transitively, down to `depth` hops.
 
 ### `events-following`
 
-Follows an event to its handlers, what they dispatch, and the handlers of those events, down to `depth` hops.
+Follows an event to its handlers, what they dispatch, and on through those events and jobs, down to `depth` hops.
 
 | Input | Type | Required / default | Notes |
 | --- | --- | --- | --- |
@@ -317,21 +318,14 @@ Called with `event_fqcn` = `App\Events\OrderPlaced`, it returns:
           "kind": "event",
           "confidence": "high",
           "file": "app/Listeners/SendReceipt.php",
-          "line": 15
+          "line": 13
         },
         {
           "target": "App\\Jobs\\SendMail",
           "kind": "job",
           "confidence": "high",
           "file": "app/Listeners/SendReceipt.php",
-          "line": 16
-        },
-        {
-          "target": "App\\Mail\\OrderReceipt",
-          "kind": "mailable",
-          "confidence": "high",
-          "file": "app/Listeners/SendReceipt.php",
-          "line": 17
+          "line": 14
         }
       ]
     },
@@ -362,10 +356,27 @@ Called with `event_fqcn` = `App\Events\OrderPlaced`, it returns:
       "dispatches": []
     }
   ],
+  "job_hops": [
+    {
+      "job": "App\\Jobs\\SendMail",
+      "dispatches": [
+        {
+          "target": "App\\Mail\\OrderReceipt",
+          "kind": "mailable",
+          "confidence": "high",
+          "file": "app/Jobs/SendMail.php",
+          "line": 15
+        }
+      ]
+    }
+  ],
   "events_reached": [
     "App\\Events\\OrderPlaced",
     "App\\Events\\ReceiptSent",
     "App\\Events\\ReceiptLogged"
+  ],
+  "jobs_reached": [
+    "App\\Jobs\\SendMail"
   ],
   "mailables_reached": [
     "App\\Mail\\OrderReceipt"
@@ -376,13 +387,13 @@ Called with `event_fqcn` = `App\Events\OrderPlaced`, it returns:
 }
 ```
 
-- Each edge is one handler of one event.
+- Each edge is one handler of one event; each job hop is one job reached, with what it dispatches.
 - An event that is not in the index returns an empty `edges` list, not an error.
 - See [Chain output](#chain-output) for `truncated`, `cycles` and the `*_reached` lists.
 
 ### `events-from-method`
 
-Starts from a method: what it dispatches, then the chain that follows each dispatched event.
+Starts from a method: what it dispatches, then the chain that follows each dispatched event or job.
 
 | Input | Type | Required / default | Notes |
 | --- | --- | --- | --- |
@@ -418,44 +429,35 @@ Called with `method_fqcn` = `App\Http\Controllers\OrderController::store`, `dept
               "kind": "event",
               "confidence": "high",
               "file": "app/Listeners/SendReceipt.php",
-              "line": 15
+              "line": 13
             },
             {
               "target": "App\\Jobs\\SendMail",
               "kind": "job",
               "confidence": "high",
               "file": "app/Listeners/SendReceipt.php",
-              "line": 16
-            },
-            {
-              "target": "App\\Mail\\OrderReceipt",
-              "kind": "mailable",
-              "confidence": "high",
-              "file": "app/Listeners/SendReceipt.php",
-              "line": 17
+              "line": 14
             }
           ]
         }
       ],
+      "job_hops": [],
       "events_reached": [
         "App\\Events\\OrderPlaced"
       ],
-      "mailables_reached": [
-        "App\\Mail\\OrderReceipt"
-      ],
+      "jobs_reached": [],
+      "mailables_reached": [],
       "notifications_reached": [],
       "cycles": [],
       "truncated": true
     }
   ],
-  "mailables_reached": [
-    "App\\Mail\\OrderReceipt"
-  ],
+  "mailables_reached": [],
   "notifications_reached": []
 }
 ```
 
-- `dispatches` is what `dispatches-from` returns; `chains` holds one `events-following` result per dispatched event.
+- `dispatches` is what `dispatches-from` returns; `chains` holds one chain per dispatched event or job, rooted at it.
 - This call used `depth` `1`, so `truncated` is `true`: the chain stops before the handlers of `ReceiptSent`.
 - An unknown method returns empty `dispatches` and `chains`.
 - Method granularity is exact only for routes; a listener, observer or job resolves at class level.
@@ -513,39 +515,30 @@ Called with `method` = `POST`, `uri` = `/orders`, `depth` = `1`, it returns:
                 "kind": "event",
                 "confidence": "high",
                 "file": "app/Listeners/SendReceipt.php",
-                "line": 15
+                "line": 13
               },
               {
                 "target": "App\\Jobs\\SendMail",
                 "kind": "job",
                 "confidence": "high",
                 "file": "app/Listeners/SendReceipt.php",
-                "line": 16
-              },
-              {
-                "target": "App\\Mail\\OrderReceipt",
-                "kind": "mailable",
-                "confidence": "high",
-                "file": "app/Listeners/SendReceipt.php",
-                "line": 17
+                "line": 14
               }
             ]
           }
         ],
+        "job_hops": [],
         "events_reached": [
           "App\\Events\\OrderPlaced"
         ],
-        "mailables_reached": [
-          "App\\Mail\\OrderReceipt"
-        ],
+        "jobs_reached": [],
+        "mailables_reached": [],
         "notifications_reached": [],
         "cycles": [],
         "truncated": true
       }
     ],
-    "mailables_reached": [
-      "App\\Mail\\OrderReceipt"
-    ],
+    "mailables_reached": [],
     "notifications_reached": []
   }
 }
@@ -615,21 +608,14 @@ Called with `fqcn` = `App\Listeners\SendReceipt`, it returns:
       "kind": "event",
       "confidence": "high",
       "file": "app/Listeners/SendReceipt.php",
-      "line": 15
+      "line": 13
     },
     {
       "target": "App\\Jobs\\SendMail",
       "kind": "job",
       "confidence": "high",
       "file": "app/Listeners/SendReceipt.php",
-      "line": 16
-    },
-    {
-      "target": "App\\Mail\\OrderReceipt",
-      "kind": "mailable",
-      "confidence": "high",
-      "file": "app/Listeners/SendReceipt.php",
-      "line": 17
+      "line": 14
     }
   ],
   "notes": [
@@ -673,21 +659,14 @@ For an event the report lists who fires it, who handles it, and the chain downst
             "kind": "event",
             "confidence": "high",
             "file": "app/Listeners/SendReceipt.php",
-            "line": 15
+            "line": 13
           },
           {
             "target": "App\\Jobs\\SendMail",
             "kind": "job",
             "confidence": "high",
             "file": "app/Listeners/SendReceipt.php",
-            "line": 16
-          },
-          {
-            "target": "App\\Mail\\OrderReceipt",
-            "kind": "mailable",
-            "confidence": "high",
-            "file": "app/Listeners/SendReceipt.php",
-            "line": 17
+            "line": 14
           }
         ]
       },
@@ -718,10 +697,27 @@ For an event the report lists who fires it, who handles it, and the chain downst
         "dispatches": []
       }
     ],
+    "job_hops": [
+      {
+        "job": "App\\Jobs\\SendMail",
+        "dispatches": [
+          {
+            "target": "App\\Mail\\OrderReceipt",
+            "kind": "mailable",
+            "confidence": "high",
+            "file": "app/Jobs/SendMail.php",
+            "line": 15
+          }
+        ]
+      }
+    ],
     "events_reached": [
       "App\\Events\\OrderPlaced",
       "App\\Events\\ReceiptSent",
       "App\\Events\\ReceiptLogged"
+    ],
+    "jobs_reached": [
+      "App\\Jobs\\SendMail"
     ],
     "mailables_reached": [
       "App\\Mail\\OrderReceipt"
@@ -737,6 +733,60 @@ For an event the report lists who fires it, who handles it, and the chain downst
 }
 ```
 
+For a job the report walks the chain its dispatches set off. Called with `fqcn` = `App\Jobs\SendMail`, it returns:
+
+```json
+{
+  "fqcn": "App\\Jobs\\SendMail",
+  "change": "remove",
+  "kind": "job",
+  "handles": [],
+  "would_orphan_events": [],
+  "dispatches": [
+    {
+      "target": "App\\Mail\\OrderReceipt",
+      "kind": "mailable",
+      "confidence": "high",
+      "file": "app/Jobs/SendMail.php",
+      "line": 15
+    }
+  ],
+  "downstream": {
+    "root": "App\\Jobs\\SendMail",
+    "depth": 3,
+    "edges": [],
+    "job_hops": [
+      {
+        "job": "App\\Jobs\\SendMail",
+        "dispatches": [
+          {
+            "target": "App\\Mail\\OrderReceipt",
+            "kind": "mailable",
+            "confidence": "high",
+            "file": "app/Jobs/SendMail.php",
+            "line": 15
+          }
+        ]
+      }
+    ],
+    "events_reached": [],
+    "jobs_reached": [
+      "App\\Jobs\\SendMail"
+    ],
+    "mailables_reached": [
+      "App\\Mail\\OrderReceipt"
+    ],
+    "notifications_reached": [],
+    "cycles": [],
+    "truncated": false
+  },
+  "notes": [
+    "No handled event would be left without a handler by this change.",
+    "Dynamic dispatches (event($var), string class names) are not statically resolvable and may not appear here."
+  ]
+}
+```
+
 For a mailable or notification the report lists the sites that send it. Called with `fqcn` = `App\Mail\OrderReceipt`, it returns:
 
 ```json
@@ -746,9 +796,9 @@ For a mailable or notification the report lists the sites that send it. Called w
   "kind": "mailable",
   "dispatchers": [
     {
-      "file": "app/Listeners/SendReceipt.php",
-      "line": 17,
-      "method": "App\\Listeners\\SendReceipt::handle"
+      "file": "app/Jobs/SendMail.php",
+      "line": 15,
+      "method": "App\\Jobs\\SendMail::handle"
     }
   ],
   "notes": [
@@ -774,7 +824,7 @@ A class Loom does not know gets `kind` `unknown` and a note instead of a chain. 
 }
 ```
 
-- For a listener, `handles` are the events it handles and `would_orphan_events` are those whose only handler it is. A job has the same keys, with empty `handles`.
+- For a listener, `handles` are the events it handles and `would_orphan_events` are those whose only handler it is. A job has the same keys, with empty `handles`, plus the `downstream` chain its dispatches set off.
 - For an event, each `handlers` entry is `{ handler, handler_kind }`, named like a chain edge.
 - `notes` call out what static analysis cannot determine, such as dynamic dispatches.
 
@@ -828,7 +878,7 @@ Called with no input, it returns:
   "unresolved_dispatches": [
     {
       "file": "app/Jobs/SendMail.php",
-      "line": 13,
+      "line": 16,
       "expression": "event($this->followUp)",
       "reason": "stored_target"
     }

@@ -22,7 +22,7 @@
 
 ## Recipes
 
-- [What runs when an event fires](https://lucasp1337.github.io/laravel-loom/recipes/event-chain/): Follow `handled_by` and `dispatches` from one event down to the last handler.
+- [What runs when an event fires](https://lucasp1337.github.io/laravel-loom/recipes/event-chain/): Follow `handled_by` and `dispatches` from one event, through the jobs it queues, down to the last handler.
 - [What triggers a job](https://lucasp1337.github.io/laravel-loom/recipes/job-triggers/): Before you change a job, walk back from it to every event and route that leads to it.
 - [Routes without auth](https://lucasp1337.github.io/laravel-loom/recipes/routes-without-auth/): List every route whose middleware has no `auth` entry.
 - [Fail on new unresolved dispatches](https://lucasp1337.github.io/laravel-loom/recipes/new-unresolved-dispatches/): Accept the dispatches Loom can't resolve today and fail the build on any new one.
