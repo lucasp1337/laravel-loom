@@ -18,13 +18,19 @@ $callers = function (string $method, string $indent = '', array $path = []) use 
         }
     }
 
-    $listener = $index->findListener(strstr($method, '::', true) ?: $method);
-    foreach ($listener?->handles ?? [] as $handle) {
+    $class = strstr($method, '::', true) ?: $method;
+    foreach ($index->findListener($class)?->handles ?? [] as $handle) {
         echo "{$indent}handles {$handle->event}\n";
         foreach (in_array($handle->event, $path, true) ? [] : $index->dispatchersOf($handle->event) as $site) {
             echo "{$indent}  dispatched from {$site->method}\n";
             $callers($site->method, "{$indent}    ", [...$path, $handle->event]);
         }
+    }
+
+    // A job dispatched from another job's handle() walks back through that job.
+    foreach (in_array($class, $path, true) ? [] : $index->findJob($class)?->dispatchedFrom ?? [] as $site) {
+        echo "{$indent}dispatched from {$site->method}\n";
+        $callers($site->method, "{$indent}  ", [...$path, $class]);
     }
 };
 
@@ -42,4 +48,4 @@ dispatched from App\Listeners\SendReceipt::handle
 ```
 <!-- /generated:recipe:job-triggers -->
 
-Each step reads one link: the job's `dispatched_from`, the listener's `handles`, the event's `dispatched_from`, and the route whose controller method matches. The `impact-of-change` [MCP tool](../reference/mcp-tools.md) looks the other way: what a class handles, and which events would lose their last handler.
+Each step reads one link: a job's `dispatched_from`, the listener's `handles`, the event's `dispatched_from`, and the route whose controller method matches. The `impact-of-change` [MCP tool](../reference/mcp-tools.md) looks the other way: what the job sets off downstream.

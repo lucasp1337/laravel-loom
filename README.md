@@ -96,21 +96,14 @@ Asked "What breaks if I delete `SendReceipt`?", an agent calls:
                     "kind": "event",
                     "confidence": "high",
                     "file": "app/Listeners/SendReceipt.php",
-                    "line": 15
+                    "line": 13
                 },
                 {
                     "target": "App\\Jobs\\SendMail",
                     "kind": "job",
                     "confidence": "high",
                     "file": "app/Listeners/SendReceipt.php",
-                    "line": 16
-                },
-                {
-                    "target": "App\\Mail\\OrderReceipt",
-                    "kind": "mailable",
-                    "confidence": "high",
-                    "file": "app/Listeners/SendReceipt.php",
-                    "line": 17
+                    "line": 14
                 }
             ],
             "notes": [

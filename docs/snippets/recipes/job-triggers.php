@@ -12,13 +12,19 @@ $callers = function (string $method, string $indent = '', array $path = []) use 
         }
     }
 
-    $listener = $index->findListener(strstr($method, '::', true) ?: $method);
-    foreach ($listener?->handles ?? [] as $handle) {
+    $class = strstr($method, '::', true) ?: $method;
+    foreach ($index->findListener($class)?->handles ?? [] as $handle) {
         echo "{$indent}handles {$handle->event}\n";
         foreach (in_array($handle->event, $path, true) ? [] : $index->dispatchersOf($handle->event) as $site) {
             echo "{$indent}  dispatched from {$site->method}\n";
             $callers($site->method, "{$indent}    ", [...$path, $handle->event]);
         }
+    }
+
+    // A job dispatched from another job's handle() walks back through that job.
+    foreach (in_array($class, $path, true) ? [] : $index->findJob($class)?->dispatchedFrom ?? [] as $site) {
+        echo "{$indent}dispatched from {$site->method}\n";
+        $callers($site->method, "{$indent}  ", [...$path, $class]);
     }
 };
 

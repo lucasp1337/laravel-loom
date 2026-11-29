@@ -12,55 +12,60 @@ use Lucasp\Loom\Query\Dto\ChainCycle;
 use Lucasp\Loom\Query\Dto\ChainEdge;
 use Lucasp\Loom\Query\Dto\DispatchRef;
 use Lucasp\Loom\Query\Dto\EventChain;
+use Lucasp\Loom\Query\Dto\JobHop;
 use Lucasp\Loom\Query\HandlerKind;
 use Lucasp\Loom\Support\Fqcn;
 
-/** Depth-bounded, cycle-safe walk of the event/dispatch graph. Dispatches are class-level except on routes. */
-/** @internal */
+/**
+ * Depth-bounded, cycle-safe walk of the event and job dispatch graph.
+ * Dispatches are class-level except on routes.
+ *
+ * @internal
+ */
 final class ChainWalker
 {
     public function __construct(private readonly Index $index) {}
 
-    /** @param  int  $depth  already clamped by the caller */
-    public function chain(string $eventFqcn, int $depth): EventChain
+    /**
+     * Walks events and jobs level by level: an event expands to its handlers,
+     * a job to what it dispatches. Each expanded node costs one level.
+     *
+     * @param  int  $depth  already clamped by the caller
+     * @param  DispatchKinds  $rootKind  `EVENT` or `JOB`
+     */
+    public function chain(string $root, int $depth, DispatchKinds $rootKind = DispatchKinds::EVENT): EventChain
     {
-        $edges = [];
+        /** @var list<ChainEdge|JobHop> $steps */
+        $steps = [];
+        /** @var list<array{0: DispatchKinds, 1: string}> $reached */
         $reached = [];
         $successors = [];
         $revisits = [];
         $visited = [];
-        $frontier = [$eventFqcn];
+        $frontier = [[$rootKind, $root]];
 
         for ($level = 0; $level < $depth && $frontier !== []; $level++) {
             $next = [];
 
-            foreach ($frontier as $event) {
-                if (isset($visited[$event])) {
+            foreach ($frontier as [$kind, $node]) {
+                if (isset($visited[$node])) {
                     continue;
                 }
-                $visited[$event] = true;
-                $reached[] = $event;
+                $visited[$node] = true;
+                $reached[] = [$kind, $node];
 
-                foreach ($this->handlersOf($event) as $handler) {
-                    $edges[] = new ChainEdge(
-                        $event,
-                        $handler->ref,
-                        $handler->kind,
-                        $handler->dispatches,
-                        $level,
-                        $handler->file,
-                        $handler->line,
-                    );
+                foreach ($this->expand($kind, $node, $level) as $step) {
+                    $steps[] = $step;
 
-                    foreach ($handler->dispatches as $dispatch) {
-                        if ($dispatch->kind !== DispatchKinds::EVENT) {
+                    foreach ($step->dispatches as $dispatch) {
+                        if (! self::isHop($dispatch->kind)) {
                             continue;
                         }
-                        $successors[$event][$dispatch->target] = true;
+                        $successors[$node][$dispatch->target] = true;
                         if (isset($visited[$dispatch->target])) {
-                            $revisits[] = [$handler->ref, $event, $dispatch->target];
+                            $revisits[] = [$step->handler, $node, $dispatch->target];
                         } else {
-                            $next[] = $dispatch->target;
+                            $next[] = [$dispatch->kind, $dispatch->target];
                         }
                     }
                 }
@@ -69,23 +74,68 @@ final class ChainWalker
             $frontier = $next;
         }
 
-        $truncated = false;
-        foreach ($frontier as $event) {
-            if (! isset($visited[$event]) && $this->handlersOf($event) !== []) {
-                $truncated = true;
-                break;
-            }
-        }
+        $truncated = collect($frontier)->contains(fn (array $pending): bool => ! isset($visited[$pending[1]])
+            && collect($this->expand($pending[0], $pending[1], $depth))->contains(static fn (ChainEdge|JobHop $step): bool => $step instanceof ChainEdge || $step->dispatches !== []));
 
-        // A revisit is a cycle only when the target leads back to the dispatching event.
+        // A revisit is a cycle only when the target leads back to the dispatching node.
         $cycles = [];
-        foreach ($revisits as [$ref, $event, $target]) {
-            if ($this->reaches($successors, $target, $event)) {
+        foreach ($revisits as [$ref, $node, $target]) {
+            if ($this->reaches($successors, $target, $node)) {
                 $cycles[$ref.'|'.$target] = new ChainCycle($ref, $target);
             }
         }
 
-        return new EventChain($eventFqcn, $depth, $edges, $reached, array_values($cycles), $truncated);
+        $nodesOf = static fn (DispatchKinds $kind): array => array_values(collect($reached)
+            ->filter(static fn (array $node): bool => $node[0] === $kind)
+            ->map(static fn (array $node): string => $node[1])
+            ->all());
+
+        return new EventChain(
+            $root,
+            $depth,
+            array_values(collect($steps)->whereInstanceOf(ChainEdge::class)->all()),
+            $nodesOf(DispatchKinds::EVENT),
+            array_values($cycles),
+            $truncated,
+            array_values(collect($steps)->whereInstanceOf(JobHop::class)->all()),
+            $nodesOf(DispatchKinds::JOB),
+            $rootKind,
+        );
+    }
+
+    /** Events and jobs are walked further; mailables and notifications are leaves. */
+    public static function isHop(DispatchKinds $kind): bool
+    {
+        return $kind === DispatchKinds::EVENT || $kind === DispatchKinds::JOB;
+    }
+
+    /** @return list<ChainEdge|JobHop> */
+    private function expand(DispatchKinds $kind, string $node, int $level): array
+    {
+        return match ($kind) {
+            // The index attributes a job's dispatches to its handle() method
+            DispatchKinds::JOB => $this->hopOf($node, $level),
+            // One edge per named or closure listener of the event
+            default => array_values(Arr::map($this->handlersOf($node), static fn (WalkedHandler $h): ChainEdge => new ChainEdge(
+                $node,
+                $h->ref,
+                $h->kind,
+                $h->dispatches,
+                $level,
+                $h->file,
+                $h->line,
+            ))),
+        };
+    }
+
+    /** @return list<JobHop> empty when the job is not indexed */
+    private function hopOf(string $jobFqcn, int $level): array
+    {
+        $job = $this->index->findJob($jobFqcn);
+
+        return $job === null
+            ? []
+            : [new JobHop($job->fqcn, $job->fqcn.'::handle', $this->refs($job->dispatches), $level, $job->file, $job->line)];
     }
 
     /** @param  array<string, array<string, true>>  $successors */

@@ -57,7 +57,7 @@
         @if (! $hasHandlers)
             <div class="loom-chain-caption">No handlers registered for this event.</div>
         @elseif ($graph['truncated'])
-            <div class="loom-chain-caption">Depth limit reached. Raise the depth to expand the remaining events.</div>
+            <div class="loom-chain-caption">Depth limit reached. Raise the depth to expand the remaining events and jobs.</div>
         @endif
     </div>
 

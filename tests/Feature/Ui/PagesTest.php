@@ -162,6 +162,7 @@ it('walks the chain to the configured depth', function () {
     // Depth 1 expands OrderPlaced only; what SendReceipt dispatches is drawn but not expanded.
     expect(collect($depth1['nodes'])->pluck('id')->all())->toBe(['App\Events\OrderPlaced', 'App\Listeners\SendReceipt', 'App\Events\ReceiptSent', 'App\Jobs\SendMail', 'App\Notifications\Shipped'])
         ->and(collect($depth3['nodes'])->pluck('id'))->toContain('App\Listeners\ArchiveReceipt', 'App\Mail\Receipt')
+        ->and(collect($depth3['nodes'])->firstWhere('id', 'App\Jobs\SendMail')['has_children'] ?? null)->toBeTrue()
         ->and(count($depth3['nodes']))->toBeGreaterThan(count($depth1['nodes']))
         ->and($depth3['depth'])->toBe(3);
 });
